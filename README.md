@@ -16,6 +16,23 @@ Regressed in **1.15.0**. Last good version is **1.14.5**.
   then `loadRemote('remote/Widget')`, then sets `data-health="pass"`.
 - `remote` — exposes a trivial widget, declares the same shared singletons.
 
+## Preconditions (why this is rarely reported)
+
+Both shared singletons are consumed as **workspace source** — their
+`package.json` `exports` point at TS source, not built JS:
+
+```jsonc
+// packages/shared-api/package.json
+"exports": { ".": { "import": "./src/index.ts" } }
+```
+
+This routes them through the plugin's `usesLazyLocalFallback` path, which wraps
+each shared module in a top-level `await import(localSource)`. That top-level
+await, sitting inside the `@repro/api` → `@repro/i18n` static-import cycle, is
+the lethal ingredient. Projects that share **built** npm packages take the
+non-TLA path and never hit this — which is why it's seldom reported. Note this
+is a legitimate, common monorepo setup, not a misconfiguration.
+
 ## Run
 
 ```bash
@@ -50,3 +67,23 @@ which is the rewrite that introduced this deadlock.)
 The deadlock requires **both**: the import relationship *and* both modules being
 shared singletons. Top-level async init in the imported module is **not**
 required (a trivial synchronous module deadlocks the same way).
+
+## Why it deadlocks deterministically here (a real app may be timing-dependent)
+
+The root cause is that Rolldown hoists its injected `__vite_preload` helper into
+whichever `loadShare` chunk first uses it; that creates a static import from one
+shared singleton's `loadShare` chunk to another's, closing a top-level-await
+cycle that can never resolve.
+
+Each `loadShare` wrapper guards its top-level `await import()` on a share cache
+(`if (cached === undefined) cached = await import(localSource)`). The deadlock
+only fires if **both** shares are still uncached when the cyclic evaluation
+runs. This minimal repro never pre-populates the cache, so it deadlocks
+**deterministically on both Chromium and WebKit**.
+
+A real application whose shell initializes the shared scope before the cyclic
+eval can win that race in one engine but not another, producing a
+**browser-specific** (e.g. Chromium-only) hang. That is the *same* bug — same
+import cycle, same hoisted helper — surfacing under a timing-dependent
+condition rather than a deterministic one. A deterministic both-browser repro is
+the stronger regression guard, which is why this repro does not pre-populate.
