@@ -1,0 +1,13 @@
+{
+  "name": "@repro/host",
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@repro/api": "*",
+    "@repro/i18n": "*"
+  }
+}
